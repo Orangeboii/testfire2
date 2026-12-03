@@ -116,13 +116,16 @@ async function guardar(res, body) {
     const estado = String(p.estado || "OK").toUpperCase();
     if (!PASO_ESTADOS.has(estado)) throw badRequest("estado de paso inválido: " + estado);
     if (!p.paso) throw badRequest("Cada paso necesita nombre");
-    return { paso: text(p.paso, 120), estado, mensaje: text(p.mensaje, 500) };
+    return { paso: text(p.paso, 120), estado, mensaje: text(p.mensaje, 500), bot: text(p.bot, 120),
+             ubicacion: text(p.ubicacion, 300), detalle_tecnico: text(p.detalle_tecnico, 500) };
   });
   if (pasos.length) {
     await sql.query(
-      `INSERT INTO rpa_log_pasos (run_id, paso, estado, mensaje, usuario, dispositivo)
-       SELECT $2::uuid, r.paso, r.estado, r.mensaje, $3, $4 FROM jsonb_to_recordset($1::jsonb) AS r(paso text, estado text, mensaje text)
-       ON CONFLICT (run_id, paso) DO UPDATE SET estado = EXCLUDED.estado, mensaje = EXCLUDED.mensaje, created_at = now()`,
+      `INSERT INTO rpa_log_pasos (run_id, paso, estado, mensaje, usuario, dispositivo, bot, ubicacion, detalle_tecnico)
+       SELECT $2::uuid, r.paso, r.estado, r.mensaje, $3, $4, r.bot, r.ubicacion, r.detalle_tecnico
+         FROM jsonb_to_recordset($1::jsonb) AS r(paso text, estado text, mensaje text, bot text, ubicacion text, detalle_tecnico text)
+       ON CONFLICT (run_id, paso) DO UPDATE SET estado = EXCLUDED.estado, mensaje = EXCLUDED.mensaje, bot = EXCLUDED.bot,
+         ubicacion = EXCLUDED.ubicacion, detalle_tecnico = EXCLUDED.detalle_tecnico, created_at = now()`,
       [JSON.stringify(pasos), runId, usuario, dispositivo],
     );
   }

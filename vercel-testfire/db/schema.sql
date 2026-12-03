@@ -140,3 +140,9 @@ SELECT c.id, c.run_id AS corrida_id, c.id_transaccion, c.fecha_hora, c.cuenta, c
        c.created_at AS fecha_ejecucion
   FROM rpa_conciliacion c
   LEFT JOIN rpa_corridas r ON r.run_id = c.run_id;
+
+-- ===== Ubicación de los errores =====
+-- Dónde falló cada paso: bot de Rocketbot, parte del paso y detalle técnico (excepción y línea).
+ALTER TABLE rpa_log_pasos ADD COLUMN IF NOT EXISTS bot TEXT;
+ALTER TABLE rpa_log_pasos ADD COLUMN IF NOT EXISTS ubicacion TEXT;
+ALTER TABLE rpa_log_pasos ADD COLUMN IF NOT EXISTS detalle_tecnico TEXT;

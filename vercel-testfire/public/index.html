@@ -59,6 +59,7 @@
     <button data-tab="conciliacion_transacciones">conciliacion_transacciones</button>
     <button data-tab="rpa_conciliacion_master">rpa_conciliacion_master</button>
     <button data-tab="rpa_log_pasos">rpa_log_pasos</button>
+    <button data-tab="errores">⚠ Errores (dónde falló)</button>
   </div>
   <div class="card" id="vistaTabla" style="margin-top:12px; display:none">
     <div class="row" style="margin-bottom:10px">
@@ -127,14 +128,16 @@ const NOTAS = {
   conciliacion_transacciones: "Movimientos extraídos de TestFire en cada corrida. En Neon: vista conciliacion_transacciones (sobre rpa_conciliacion).",
   rpa_conciliacion_master: "Resultado del cruce de cada ID contra el Excel maestro. En Neon: vista rpa_conciliacion_master.",
   rpa_log_pasos: "Bitácora de cada paso de la corrida. En Neon: tabla rpa_log_pasos.",
+  errores: "Solo los pasos con ERROR: en qué bot de Rocketbot falló, en qué parte del paso y el detalle técnico (tipo de error y línea del script).",
 };
 const ESTADOS_COL = new Set(["estado", "estado_conciliacion"]);
-const LARGAS = new Set(["mensaje"]);
+const LARGAS = new Set(["mensaje", "ubicacion", "detalle_tecnico"]);
 let pestana = "resumen";
 
 function celda(col, v) {
   if (v === null || v === undefined || v === "") return '<td class="muted">—</td>';
   if (ESTADOS_COL.has(col)) return "<td>" + tag(v) + "</td>";
+  if (col === "detalle_tecnico") return `<td class="largo"><code>${esc(v)}</code></td>`;
   if (col === "corrida_id") return `<td><code title="${esc(v)}">${esc(String(v).slice(0, 8))}</code></td>`;
   if (/^(fecha_ejecucion|fecha_hora)$/.test(col) && /T\d/.test(String(v))) return "<td>" + fecha(v) + "</td>";
   return `<td${LARGAS.has(col) ? ' class="largo"' : ""}>${esc(v)}</td>`;

@@ -154,3 +154,18 @@ test("las 4 tablas de MariaDB se leen desde Neon con sus mismas columnas", async
   assert.equal(m.find((f) => f.id_transaccion === "7001").ejecutado_por, "ana");
   assert.equal((await call("/api/rpa/tablas?tabla=usuarios")).status, 400);  // solo tablas permitidas
 });
+
+test("los errores guardan dónde ocurrieron y se listan aparte", async () => {
+  const run = randomUUID();
+  await call("/api/rpa/conciliacion", { run_id: run, user: "ana", device: "PC-1", pasos: [
+    { paso: "Conciliacion", estado: "OK", mensaje: "sin alertas" },
+    { paso: "API login y transacciones", estado: "ERROR", mensaje: "Falló la integración",
+      bot: "EP2_TestFire - Subproceso API", ubicacion: "Integración de la hoja Datos API",
+      detalle_tecnico: "NameError: name 'origen' is not defined · línea 375 del script del paso" },
+  ] });
+  const r = await call(`/api/rpa/tablas?tabla=errores&run_id=${run}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.filas.length, 1);   // solo el paso con ERROR
+  assert.equal(r.data.filas[0].bot, "EP2_TestFire - Subproceso API");
+  assert.match(r.data.filas[0].detalle_tecnico, /línea 375/);
+});

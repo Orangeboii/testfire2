@@ -33,6 +33,12 @@ const TABLAS = {
                  created_at AS fecha_hora, estado, mensaje
             FROM rpa_log_pasos WHERE ($1::uuid IS NULL OR run_id = $1) ORDER BY id DESC LIMIT $2`,
   },
+  // No existía en MariaDB: los pasos con ERROR y DÓNDE ocurrieron (bot, parte del paso, excepción y línea).
+  errores: {
+    columnas: ["fecha_hora", "corrida_id", "bot", "paso", "ubicacion", "mensaje", "detalle_tecnico"],
+    sql: `SELECT created_at AS fecha_hora, run_id AS corrida_id, bot, paso, ubicacion, mensaje, detalle_tecnico
+            FROM rpa_log_pasos WHERE estado = 'ERROR' AND ($1::uuid IS NULL OR run_id = $1) ORDER BY id DESC LIMIT $2`,
+  },
 };
 
 async function consultar(req, res) {
