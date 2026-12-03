@@ -1,11 +1,20 @@
 {
-  "name": "testfire-rpa-webhook",
+  "name": "rpa-testfire-backend",
+  "version": "1.0.0",
   "private": true,
+  "description": "API en Vercel + Neon para el historial de corridas y la cola de verificación del robot RPA TestFire",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
+  "scripts": {
+    "dev:local": "node dev/server-local.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
   "dependencies": {
-    "@neondatabase/serverless": "^1.0.2"
+    "@neondatabase/serverless": "^1.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
   }
 }

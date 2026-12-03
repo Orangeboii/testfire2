@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel RPA TestFire · Corridas y cola de verificación</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#5d6b7e; --line:#e2e6ec;
+          --ok:#1f7a4d; --warn:#a15c00; --err:#b42318; --info:#1d4ed8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 28px; background:#14324a; color:#fff; }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; color:#c9d6e2; }
+  main { padding:20px 28px; max-width:1200px; margin:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; min-width:320px; font:inherit; }
+  button { padding:8px 14px; border:0; border-radius:6px; background:#14324a; color:#fff; font:inherit; cursor:pointer; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .kpi b { display:block; font-size:26px; } .kpi span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; background:#eef1f5; }
+  .OK, .COMPLETADO, .APROBADO { color:var(--ok); background:#e6f4ec; }
+  .WARNING, .ESPERANDO_APROBACION, .PENDIENTE { color:var(--warn); background:#fdf1e1; }
+  .ERROR, .EXCEPCION, .RECHAZADO { color:var(--err); background:#fdeceb; }
+  .EN_PROCESO { color:var(--info); background:#e8eefc; }
+  .muted { color:var(--muted); } code { font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Panel RPA TestFire</h1>
+  <p>Historial de corridas del robot encolador y estado de la cola de verificación (Vercel + Neon).</p>
+</header>
+<main>
+  <div class="card">
+    <div class="row">
+      <input id="token" type="password" placeholder="Token de la API (RPA_API_SECRET)" autocomplete="off">
+      <button id="cargar">Cargar</button>
+      <span id="estado" class="muted"></span>
+    </div>
+    <p class="muted" style="margin:8px 0 0">El token solo se guarda en esta pestaña (sessionStorage) y no se envía a terceros.</p>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="card" style="margin-top:16px">
+    <table>
+      <thead><tr><th>Corrida</th><th>Recibida</th><th>Estado robot</th><th>Web / API</th><th>Cola</th><th>Decisión</th><th>Detalle</th></tr></thead>
+      <tbody id="filas"><tr><td colspan="7" class="muted">Ingresa el token para ver los datos.</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const tag = (v) => v ? `<span class="tag ${esc(v)}">${esc(v)}</span>` : '<span class="muted">—</span>';
+const fecha = (v) => v ? new Date(v).toLocaleString("es-CL") : "—";
+$("token").value = sessionStorage.getItem("rpaToken") || "";
+
+async function cargar() {
+  const token = $("token").value.trim();
+  if (!token) return;
+  sessionStorage.setItem("rpaToken", token);
+  $("estado").textContent = "Cargando…";
+  try {
+    const r = await fetch("/api/rpa/corridas?limit=100", { headers: { Authorization: "Bearer " + token } });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    const total = data.corridas.length;
+    const porEstado = (s) => data.corridas.filter((c) => c.status === s).length;
+    const cola = data.cola || {};
+    $("kpis").innerHTML = [
+      ["Corridas", total], ["OK", porEstado("OK")], ["Advertencia", porEstado("WARNING")], ["Error", porEstado("ERROR")],
+      ["Cola pendiente", (cola.PENDIENTE || 0) + (cola.EN_PROCESO || 0)], ["Esperando aprobación", cola.ESPERANDO_APROBACION || 0],
+      ["Completadas", cola.COMPLETADO || 0], ["Excepciones", cola.EXCEPCION || 0],
+    ].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join("");
+    $("filas").innerHTML = data.corridas.map((c) => `<tr>
+      <td><code>${esc(c.run_id.slice(0, 8))}</code><div class="muted">${esc(c.dispositivo)}</div></td>
+      <td>${fecha(c.received_at)}</td>
+      <td>${tag(c.status)}</td>
+      <td>${c.web_rows} / ${c.api_rows}</td>
+      <td>${tag(c.cola_status)}${c.attempts ? `<div class="muted">intentos: ${c.attempts}</div>` : ""}</td>
+      <td>${tag(c.decision)}</td>
+      <td class="muted">${esc(c.last_error || c.validation_result || "")}</td></tr>`).join("") ||
+      '<tr><td colspan="7" class="muted">Aún no hay corridas registradas.</td></tr>';
+    $("estado").textContent = "Actualizado " + new Date().toLocaleTimeString("es-CL");
+  } catch (e) {
+    $("estado").textContent = "No se pudo cargar: " + e.message;
+  }
+}
+$("cargar").onclick = cargar;
+$("token").addEventListener("keydown", (e) => e.key === "Enter" && cargar());
+if ($("token").value) cargar();
+</script>
+</body>
+</html>

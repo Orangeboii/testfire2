@@ -1,37 +1,26 @@
-# Webhook Vercel para Rocketbot TestFire
+# API RPA TestFire (Vercel + Neon)
 
-Este proyecto recibe una corrida de Rocketbot en `POST /api/rpa/corridas` y la guarda en Postgres (Neon). Vercel despliega el código desde GitHub; Postgres conserva los datos.
+Backend del robot Rocketbot `EP2_TestFire` (encolador) y `EP2_Verificador`. Esta carpeta es la raíz del proyecto
+`testfire2-vercel-testfire` en Vercel. Cada push a `main` la despliega.
 
-## Archivos
-
-- `api/rpa/corridas.js`: función HTTP que valida el secreto y persiste las corridas.
-- `database.sql`: tabla `rpa_runs` donde se guardan los datos generales, las filas extraídas de la web, las transacciones API y el JSON original.
-- `package.json`: dependencia del driver serverless Neon.
-
-## Preparar y desplegar
-
-1. Sube el contenido de esta carpeta a la raíz de un repositorio GitHub, o configura la carpeta como **Root Directory** del proyecto en Vercel.
-2. En Vercel, conecta el repositorio GitHub y crea el proyecto.
-3. Agrega una base Postgres desde el Marketplace de Vercel (por ejemplo Neon). Copia la cadena de conexión a `DATABASE_URL` si Vercel no la agregó automáticamente.
-4. En el editor SQL de la base Postgres, ejecuta `database.sql` una vez.
-5. En Vercel → Settings → Environment Variables, agrega `RPA_WEBHOOK_SECRET` con una clave larga aleatoria. Mantén el mismo valor en Rocketbot, en `VERCEL_WEBHOOK_SECRET`.
-6. Instala dependencias y despliega el proyecto desde GitHub. La URL del webhook será `https://TU-DOMINIO.vercel.app/api/rpa/corridas`.
-7. En Rocketbot, configura `URL_VERCEL_API` con esa URL y `VERCEL_WEBHOOK_SECRET` con la misma clave del paso 5.
+| Endpoint | Uso |
+|---|---|
+| `GET /api/health` | Comprueba Vercel y la conexión a Neon |
+| `POST /api/rpa/corridas` | Guarda o actualiza una corrida (idempotente por `run_id`) |
+| `POST /api/rpa/conciliacion` | Guarda transacciones, conciliación y bitácora; detecta duplicados entre corridas |
+| `POST /api/rpa/queue` | Cola de trabajo: `enqueue`, `claim`, `sent`, `awaiting`, `complete`, `retry`, `exception` |
+| `/` | Panel web (pide el token) |
 
 ## Variables de entorno en Vercel
+- `DATABASE_URL`: la crea la integración con Neon.
+- `RPA_API_SECRET`: token del robot, de al menos 16 caracteres. El robot lo guarda en el Administrador de credenciales
+  de Windows.
 
-| Nombre | Valor |
-| --- | --- |
-| `DATABASE_URL` | URL de conexión Postgres/Neon. La integración de almacenamiento puede inyectarla automáticamente. |
-| `RPA_WEBHOOK_SECRET` | Secreto largo para autenticar los POST del robot. |
+Las tablas (`db/schema.sql`) se crean solas en la primera llamada. Las tablas de la versión anterior (`rpa_runs`,
+`rpa_verification_queue`, `rpa_verificaciones`) no se tocan. El código anterior quedó en la rama `respaldo-api-antigua`.
 
-## Variables que usa Rocketbot
-
-| Variable | Valor |
-| --- | --- |
-| `URL_VERCEL_API` | URL HTTPS desplegada terminada en `/api/rpa/corridas`. |
-| `VERCEL_WEBHOOK_SECRET` | El mismo secreto que `RPA_WEBHOOK_SECRET`. |
-
-El robot envía un JSON con `run_id`, `status`, `web_rows`, `api_rows`, `web_transactions`, `api_transactions`, fechas, equipo, usuario y mensajes de API/feedback. No incluye el token de Altoro ni las credenciales de login.
-
-El `run_id` es clave primaria. Reenviar una corrida actualiza el mismo registro en vez de duplicarlo.
+## Pruebas locales
+```
+npm install
+npm test
+```

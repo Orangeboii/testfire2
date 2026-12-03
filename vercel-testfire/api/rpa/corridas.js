@@ -1,128 +1,67 @@
-import { neon } from "@neondatabase/serverless";
-import { timingSafeEqual } from "node:crypto";
+// POST /api/rpa/corridas  -> guarda (o actualiza) el resultado de una corrida del robot.
+// GET  /api/rpa/corridas  -> últimas corridas con el estado de su verificación en la cola.
+import { db } from "../../lib/db.js";
+import { handler, send, badRequest, text, UUID_RE } from "../../lib/http.js";
 
-const MAX_BODY_BYTES = 1_000_000;
+const STATUS = new Set(["OK", "WARNING", "ERROR"]);
 
-function bearerToken(req) {
-  const header = req.headers.authorization || "";
-  const match = /^Bearer\s+(.+)$/i.exec(header);
-  return match ? match[1] : "";
+function count(value) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-function equalSecret(received, expected) {
-  const a = Buffer.from(received);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+async function guardar(res, body) {
+  const runId = String(body.run_id || "").trim();
+  if (!UUID_RE.test(runId)) throw badRequest("run_id debe ser un UUID");
+  const status = String(body.status || "").toUpperCase();
+  if (!STATUS.has(status)) throw badRequest("status debe ser OK, WARNING o ERROR");
+
+  // Minimización de datos: solo se guardan las transacciones y los conteos, no credenciales.
+  const payload = {
+    web_transactions: Array.isArray(body.web_transactions) ? body.web_transactions.slice(0, 500) : [],
+    api_transactions: Array.isArray(body.api_transactions) ? body.api_transactions.slice(0, 500) : [],
+    api_message: text(body.api_message, 1000),
+  };
+
+  const sql = await db();
+  const rows = await sql.query(
+    `INSERT INTO rpa_corridas (run_id, status, usuario, dispositivo, started_at, finished_at, web_rows, api_rows,
+                               api_http_status, validation_result, excel_result, feedback_result, payload)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+     ON CONFLICT (run_id) DO UPDATE SET
+       status = EXCLUDED.status, finished_at = EXCLUDED.finished_at, web_rows = EXCLUDED.web_rows,
+       api_rows = EXCLUDED.api_rows, api_http_status = EXCLUDED.api_http_status,
+       validation_result = EXCLUDED.validation_result, excel_result = EXCLUDED.excel_result,
+       feedback_result = EXCLUDED.feedback_result, payload = EXCLUDED.payload, received_at = now()
+     RETURNING run_id, (xmax = 0) AS inserted`,
+    [
+      runId, status, text(body.user, 100), text(body.device, 100), text(body.started_at, 40), text(body.finished_at, 40),
+      count(body.web_rows ?? payload.web_transactions.length), count(body.api_rows ?? payload.api_transactions.length),
+      text(body.api_http_status, 10), text(body.validation_result), text(body.excel_result), text(body.feedback_result),
+      JSON.stringify(payload),
+    ],
+  );
+  return send(res, 201, { ok: true, saved: true, run_id: rows[0].run_id, inserted: rows[0].inserted });
 }
 
-function readBody(req) {
-  let body = req.body;
-  if (Buffer.isBuffer(body)) body = body.toString("utf8");
-  if (typeof body === "string") body = JSON.parse(body);
-  return body;
+async function listar(req, res) {
+  const url = new URL(req.url, "http://localhost");
+  const limit = Math.min(200, Math.max(1, count(url.searchParams.get("limit")) || 50));
+  const sql = await db();
+  const corridas = await sql.query(
+    `SELECT c.run_id, c.status, c.usuario, c.dispositivo, c.started_at, c.finished_at, c.web_rows, c.api_rows,
+            c.validation_result, c.received_at,
+            q.status AS cola_status, q.decision, q.attempts, q.last_error, q.sent_at, q.finished_at AS cola_finished_at
+       FROM rpa_corridas c
+       LEFT JOIN rpa_cola q ON q.run_id = c.run_id
+      ORDER BY c.received_at DESC
+      LIMIT $1`,
+    [limit],
+  );
+  const resumen = await sql.query(`SELECT status, count(*)::int AS total FROM rpa_cola GROUP BY status`);
+  return send(res, 200, { ok: true, corridas, cola: Object.fromEntries(resumen.map((r) => [r.status, r.total])) });
 }
 
-function isNonNegativeInteger(value) {
-  return Number.isInteger(value) && value >= 0;
-}
-
-export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ ok: false, error: "Use POST" });
-  }
-
-  const expectedSecret = process.env.RPA_WEBHOOK_SECRET;
-  if (!expectedSecret) {
-    return res.status(500).json({ ok: false, error: "Webhook secret is not configured" });
-  }
-  if (!equalSecret(bearerToken(req), expectedSecret)) {
-    return res.status(401).json({ ok: false, error: "Unauthorized" });
-  }
-
-  let payload;
-  try {
-    payload = readBody(req);
-  } catch {
-    return res.status(400).json({ ok: false, error: "Body must be valid JSON" });
-  }
-
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return res.status(400).json({ ok: false, error: "JSON object required" });
-  }
-
-  let bodySize;
-  try {
-    bodySize = Buffer.byteLength(JSON.stringify(payload), "utf8");
-  } catch {
-    return res.status(400).json({ ok: false, error: "Invalid JSON payload" });
-  }
-  if (bodySize > MAX_BODY_BYTES) {
-    return res.status(413).json({ ok: false, error: "Payload exceeds 1 MB" });
-  }
-
-  const webTransactions = payload.web_transactions ?? [];
-  const apiTransactions = payload.api_transactions ?? [];
-  if (!Array.isArray(webTransactions) || !Array.isArray(apiTransactions)) {
-    return res.status(400).json({ ok: false, error: "Transaction fields must be arrays" });
-  }
-  if (!payload.run_id || typeof payload.run_id !== "string") {
-    return res.status(400).json({ ok: false, error: "run_id is required" });
-  }
-  if (!isNonNegativeInteger(payload.web_rows) || !isNonNegativeInteger(payload.api_rows)) {
-    return res.status(400).json({ ok: false, error: "web_rows and api_rows must be nonnegative integers" });
-  }
-
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    return res.status(500).json({ ok: false, error: "DATABASE_URL is not configured" });
-  }
-
-  try {
-    const sql = neon(databaseUrl);
-    const rows = await sql`
-      INSERT INTO rpa_runs (
-        run_id, event_name, user_name, device_name, started_at, finished_at,
-        status, web_rows, api_rows, api_http_status, api_message,
-        feedback_result, web_transactions, api_transactions, raw_payload
-      ) VALUES (
-        ${payload.run_id}, ${payload.event ?? "rpa.run.completed"},
-        ${payload.user ?? null}, ${payload.device ?? null},
-        ${payload.started_at ?? null}, ${payload.finished_at ?? null},
-        ${payload.status ?? "UNKNOWN"}, ${payload.web_rows}, ${payload.api_rows},
-        ${String(payload.api_http_status ?? "")},
-        ${String(payload.api_message ?? "")}, ${String(payload.feedback_result ?? "")},
-        ${JSON.stringify(webTransactions)}::jsonb,
-        ${JSON.stringify(apiTransactions)}::jsonb,
-        ${JSON.stringify(payload)}::jsonb
-      )
-      ON CONFLICT (run_id) DO UPDATE SET
-        event_name = EXCLUDED.event_name,
-        user_name = EXCLUDED.user_name,
-        device_name = EXCLUDED.device_name,
-        started_at = EXCLUDED.started_at,
-        finished_at = EXCLUDED.finished_at,
-        status = EXCLUDED.status,
-        web_rows = EXCLUDED.web_rows,
-        api_rows = EXCLUDED.api_rows,
-        api_http_status = EXCLUDED.api_http_status,
-        api_message = EXCLUDED.api_message,
-        feedback_result = EXCLUDED.feedback_result,
-        web_transactions = EXCLUDED.web_transactions,
-        api_transactions = EXCLUDED.api_transactions,
-        raw_payload = EXCLUDED.raw_payload
-      RETURNING run_id
-    `;
-
-    return res.status(201).json({
-      ok: true,
-      saved: true,
-      run_id: rows[0].run_id,
-      web_rows: webTransactions.length,
-      api_rows: apiTransactions.length
-    });
-  } catch (error) {
-    console.error("Vercel webhook database error:", error);
-    return res.status(500).json({ ok: false, error: "Could not save the run" });
-  }
-}
+export default handler(["GET", "POST"], (req, res, body) =>
+  req.method === "POST" ? guardar(res, body) : listar(req, res),
+);
