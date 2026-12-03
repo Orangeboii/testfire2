@@ -7,8 +7,9 @@ import corridas from "../api/rpa/corridas.js";
 import queue from "../api/rpa/queue.js";
 import health from "../api/health.js";
 import conciliacion from "../api/rpa/conciliacion.js";
+import tablas from "../api/rpa/tablas.js";
 
-const routes = { "/api/rpa/corridas": corridas, "/api/rpa/queue": queue, "/api/rpa/conciliacion": conciliacion, "/api/health": health };
+const routes = { "/api/rpa/corridas": corridas, "/api/rpa/queue": queue, "/api/rpa/conciliacion": conciliacion, "/api/rpa/tablas": tablas, "/api/health": health };
 const port = Number(process.env.PORT || 3000);
 
 http.createServer(async (req, res) => {

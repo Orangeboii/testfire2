@@ -28,12 +28,20 @@
   .ERROR, .EXCEPCION, .RECHAZADO { color:var(--err); background:#fdeceb; }
   .EN_PROCESO { color:var(--info); background:#e8eefc; }
   .muted { color:var(--muted); } code { font-size:12px; }
+  .COINCIDE { color:var(--ok); background:#e6f4ec; }
+  .DIFERENCIA, .NO_EN_MAESTRO, .NO_EN_TESTFIRE, .DUPLICADO_WEB, .DUPLICADO_MAESTRO { color:var(--warn); background:#fdf1e1; }
+  .CONFLICTO_HISTORICO { color:var(--err); background:#fdeceb; }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:16px 0 0; }
+  .tabs button { background:#e4e9f0; color:var(--ink); }
+  .tabs button.activa { background:#14324a; color:#fff; }
+  .scroll { overflow-x:auto; } .scroll td { white-space:nowrap; } .scroll td.largo { white-space:normal; min-width:260px; }
+  select { padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; max-width:420px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Panel RPA TestFire</h1>
-  <p>Historial de corridas del robot encolador y estado de la cola de verificación (Vercel + Neon).</p>
+  <p>Historial de corridas, cola de verificación y las tablas migradas desde MariaDB (Vercel + Neon).</p>
 </header>
 <main>
   <div class="card">
@@ -45,7 +53,23 @@
     <p class="muted" style="margin:8px 0 0">El token solo se guarda en esta pestaña (sessionStorage) y no se envía a terceros.</p>
   </div>
   <div class="kpis" id="kpis"></div>
-  <div class="card" style="margin-top:16px">
+  <div class="tabs" id="tabs">
+    <button data-tab="resumen" class="activa">Corridas y cola</button>
+    <button data-tab="rpa_corridas">rpa_corridas</button>
+    <button data-tab="conciliacion_transacciones">conciliacion_transacciones</button>
+    <button data-tab="rpa_conciliacion_master">rpa_conciliacion_master</button>
+    <button data-tab="rpa_log_pasos">rpa_log_pasos</button>
+  </div>
+  <div class="card" id="vistaTabla" style="margin-top:12px; display:none">
+    <div class="row" style="margin-bottom:10px">
+      <b id="tituloTabla"></b>
+      <label class="muted">Corrida: <select id="filtroCorrida"><option value="">Todas (últimas 200 filas)</option></select></label>
+      <span id="totalTabla" class="muted"></span>
+    </div>
+    <p class="muted" id="notaTabla" style="margin:0 0 10px"></p>
+    <div class="scroll"><table><thead id="cabTabla"></thead><tbody id="cuerpoTabla"></tbody></table></div>
+  </div>
+  <div class="card" id="vistaResumen" style="margin-top:12px">
     <table>
       <thead><tr><th>Corrida</th><th>Recibida</th><th>Estado robot</th><th>Web / API</th><th>Cola</th><th>Decisión</th><th>Detalle</th></tr></thead>
       <tbody id="filas"><tr><td colspan="7" class="muted">Ingresa el token para ver los datos.</td></tr></tbody>
@@ -76,7 +100,7 @@ async function cargar() {
       ["Cola pendiente", (cola.PENDIENTE || 0) + (cola.EN_PROCESO || 0)], ["Esperando aprobación", cola.ESPERANDO_APROBACION || 0],
       ["Completadas", cola.COMPLETADO || 0], ["Excepciones", cola.EXCEPCION || 0],
     ].map(([k, v]) => `<div class="kpi"><b>${v}</b><span>${k}</span></div>`).join("");
-    $("filas").innerHTML = data.corridas.map((c) => `<tr>
+    $("filas").innerHTML = data.corridas.map((c) => `<tr data-run="${esc(c.run_id)}" style="cursor:pointer" title="Ver su conciliación">
       <td><code>${esc(c.run_id.slice(0, 8))}</code><div class="muted">${esc(c.dispositivo)}</div></td>
       <td>${fecha(c.received_at)}</td>
       <td>${tag(c.status)}</td>
@@ -85,11 +109,67 @@ async function cargar() {
       <td>${tag(c.decision)}</td>
       <td class="muted">${esc(c.last_error || c.validation_result || "")}</td></tr>`).join("") ||
       '<tr><td colspan="7" class="muted">Aún no hay corridas registradas.</td></tr>';
+    const elegida = $("filtroCorrida").value;
+    $("filtroCorrida").innerHTML = '<option value="">Todas (últimas 200 filas)</option>' + data.corridas.map((c) =>
+      `<option value="${esc(c.run_id)}">${esc(c.run_id.slice(0, 8))} · ${fecha(c.received_at)} · ${esc(c.status)}</option>`).join("");
+    $("filtroCorrida").value = elegida;
+    document.querySelectorAll("#filas tr[data-run]").forEach((tr) => (tr.onclick = () => {
+      $("filtroCorrida").value = tr.dataset.run; elegir("rpa_conciliacion_master");
+    }));
+    cargarTabla();
     $("estado").textContent = "Actualizado " + new Date().toLocaleTimeString("es-CL");
   } catch (e) {
     $("estado").textContent = "No se pudo cargar: " + e.message;
   }
 }
+const NOTAS = {
+  rpa_corridas: "Una fila por ejecución del robot. En Neon: tabla rpa_corridas.",
+  conciliacion_transacciones: "Movimientos extraídos de TestFire en cada corrida. En Neon: vista conciliacion_transacciones (sobre rpa_conciliacion).",
+  rpa_conciliacion_master: "Resultado del cruce de cada ID contra el Excel maestro. En Neon: vista rpa_conciliacion_master.",
+  rpa_log_pasos: "Bitácora de cada paso de la corrida. En Neon: tabla rpa_log_pasos.",
+};
+const ESTADOS_COL = new Set(["estado", "estado_conciliacion"]);
+const LARGAS = new Set(["mensaje"]);
+let pestana = "resumen";
+
+function celda(col, v) {
+  if (v === null || v === undefined || v === "") return '<td class="muted">—</td>';
+  if (ESTADOS_COL.has(col)) return "<td>" + tag(v) + "</td>";
+  if (col === "corrida_id") return `<td><code title="${esc(v)}">${esc(String(v).slice(0, 8))}</code></td>`;
+  if (/^(fecha_ejecucion|fecha_hora)$/.test(col) && /T\d/.test(String(v))) return "<td>" + fecha(v) + "</td>";
+  return `<td${LARGAS.has(col) ? ' class="largo"' : ""}>${esc(v)}</td>`;
+}
+
+async function cargarTabla() {
+  const token = $("token").value.trim();
+  if (!token || pestana === "resumen") return;
+  const run = $("filtroCorrida").value;
+  $("tituloTabla").textContent = pestana;
+  $("notaTabla").textContent = NOTAS[pestana];
+  $("totalTabla").textContent = "Cargando…";
+  try {
+    const r = await fetch(`/api/rpa/tablas?tabla=${pestana}${run ? "&run_id=" + run : ""}&limit=${run ? 1000 : 200}`,
+                          { headers: { Authorization: "Bearer " + token } });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    $("cabTabla").innerHTML = "<tr>" + data.columnas.map((c) => `<th>${esc(c)}</th>`).join("") + "</tr>";
+    $("cuerpoTabla").innerHTML = data.filas.map((f) => "<tr>" + data.columnas.map((c) => celda(c, f[c])).join("") + "</tr>").join("") ||
+      `<tr><td colspan="${data.columnas.length}" class="muted">Sin filas.</td></tr>`;
+    $("totalTabla").textContent = data.total + " fila(s)";
+  } catch (e) {
+    $("totalTabla").textContent = "No se pudo cargar: " + e.message;
+  }
+}
+
+function elegir(tab) {
+  pestana = tab;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("activa", b.dataset.tab === tab));
+  $("vistaResumen").style.display = tab === "resumen" ? "" : "none";
+  $("vistaTabla").style.display = tab === "resumen" ? "none" : "";
+  cargarTabla();
+}
+document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => elegir(b.dataset.tab)));
+$("filtroCorrida").onchange = cargarTabla;
 $("cargar").onclick = cargar;
 $("token").addEventListener("keydown", (e) => e.key === "Enter" && cargar());
 if ($("token").value) cargar();

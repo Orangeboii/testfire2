@@ -110,3 +110,33 @@ CREATE TABLE IF NOT EXISTS rpa_cola_eventos (
     message    TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ===== Compatibilidad con las tablas de MariaDB (caso2_rpa) =====
+-- Quién ejecutó cada fila de conciliación (en MariaDB: ejecutado_por / dispositivo).
+ALTER TABLE rpa_conciliacion ADD COLUMN IF NOT EXISTS usuario TEXT;
+ALTER TABLE rpa_conciliacion ADD COLUMN IF NOT EXISTS dispositivo TEXT;
+
+-- Vistas con el mismo nombre y las mismas columnas que tenían en MariaDB, para consultarlas igual desde Neon.
+-- conciliacion_transacciones: un movimiento web por corrida (sin las filas NO_EN_TESTFIRE, que vienen del maestro).
+CREATE OR REPLACE VIEW conciliacion_transacciones AS
+SELECT DISTINCT ON (c.run_id, c.id_transaccion)
+       c.id, c.id_transaccion, c.fecha_hora, c.cuenta, c.accion, c.monto,
+       c.estado AS estado_conciliacion,
+       COALESCE(c.usuario, r.usuario) AS ejecutado_por,
+       COALESCE(c.dispositivo, r.dispositivo) AS maquina,
+       c.created_at AS fecha_ejecucion,
+       c.run_id AS corrida_id
+  FROM rpa_conciliacion c
+  LEFT JOIN rpa_corridas r ON r.run_id = c.run_id
+ WHERE c.estado <> 'NO_EN_TESTFIRE'
+ ORDER BY c.run_id, c.id_transaccion, c.id;
+
+-- rpa_conciliacion_master: resultado completo del cruce contra el maestro.
+CREATE OR REPLACE VIEW rpa_conciliacion_master AS
+SELECT c.id, c.run_id AS corrida_id, c.id_transaccion, c.fecha_hora, c.cuenta, c.accion, c.monto,
+       c.monto_maestro, c.diferencia, c.estado AS estado_conciliacion, c.mensaje,
+       COALESCE(c.usuario, r.usuario) AS ejecutado_por,
+       COALESCE(c.dispositivo, r.dispositivo) AS dispositivo,
+       c.created_at AS fecha_ejecucion
+  FROM rpa_conciliacion c
+  LEFT JOIN rpa_corridas r ON r.run_id = c.run_id;

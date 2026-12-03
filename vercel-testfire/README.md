@@ -9,7 +9,8 @@ Backend del robot Rocketbot `EP2_TestFire` (encolador) y `EP2_Verificador`. Esta
 | `POST /api/rpa/corridas` | Guarda o actualiza una corrida (idempotente por `run_id`) |
 | `POST /api/rpa/conciliacion` | Guarda transacciones, conciliación y bitácora; detecta duplicados entre corridas |
 | `POST /api/rpa/queue` | Cola de trabajo: `enqueue`, `claim`, `sent`, `awaiting`, `complete`, `retry`, `exception` |
-| `/` | Panel web (pide el token) |
+| `GET /api/rpa/tablas?tabla=...` | Las 4 tablas de MariaDB con sus mismas columnas: `rpa_corridas`, `conciliacion_transacciones`, `rpa_conciliacion_master`, `rpa_log_pasos` |
+| `/` | Panel web (pide el token): corridas, cola y una pestaña por cada tabla de MariaDB |
 
 ## Variables de entorno en Vercel
 - `DATABASE_URL`: la crea la integración con Neon.

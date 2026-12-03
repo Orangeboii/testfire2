@@ -98,13 +98,16 @@ async function guardar(res, body) {
   filas.push(...unicas);
   if (filas.length) {
     await sql.query(
-      `INSERT INTO rpa_conciliacion (run_id, id_transaccion, fecha_hora, cuenta, accion, monto, monto_maestro, diferencia, estado, mensaje)
-       SELECT $2::uuid, r.id_transaccion, r.fecha_hora, r.cuenta, r.accion, r.monto, r.monto_maestro, r.diferencia, r.estado, r.mensaje
+      `INSERT INTO rpa_conciliacion (run_id, id_transaccion, fecha_hora, cuenta, accion, monto, monto_maestro, diferencia, estado, mensaje,
+                                     usuario, dispositivo)
+       SELECT $2::uuid, r.id_transaccion, r.fecha_hora, r.cuenta, r.accion, r.monto, r.monto_maestro, r.diferencia, r.estado, r.mensaje,
+              $3, $4
          FROM jsonb_to_recordset($1::jsonb) AS r(id_transaccion text, fecha_hora text, cuenta text, accion text, monto text,
                                                 monto_maestro numeric, diferencia numeric, estado text, mensaje text)
        ON CONFLICT (run_id, id_transaccion, estado) DO UPDATE SET
-         monto = EXCLUDED.monto, monto_maestro = EXCLUDED.monto_maestro, diferencia = EXCLUDED.diferencia, mensaje = EXCLUDED.mensaje`,
-      [JSON.stringify(filas), runId],
+         monto = EXCLUDED.monto, monto_maestro = EXCLUDED.monto_maestro, diferencia = EXCLUDED.diferencia, mensaje = EXCLUDED.mensaje,
+         usuario = EXCLUDED.usuario, dispositivo = EXCLUDED.dispositivo`,
+      [JSON.stringify(filas), runId, usuario, dispositivo],
     );
   }
 

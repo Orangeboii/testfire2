@@ -9,12 +9,13 @@ process.env.RPA_API_SECRET = "secreto-de-prueba-123456";
 const { default: corridas } = await import("../api/rpa/corridas.js");
 const { default: queue } = await import("../api/rpa/queue.js");
 const { default: conciliacion } = await import("../api/rpa/conciliacion.js");
+const { default: tablas } = await import("../api/rpa/tablas.js");
 
 let server, base;
 before(async () => {
   server = http.createServer((req, res) => {
     const ruta = new URL(req.url, "http://x").pathname;
-    return ({ "/api/rpa/queue": queue, "/api/rpa/conciliacion": conciliacion }[ruta] || corridas)(req, res);
+    return ({ "/api/rpa/queue": queue, "/api/rpa/conciliacion": conciliacion, "/api/rpa/tablas": tablas }[ruta] || corridas)(req, res);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -117,4 +118,39 @@ test("conciliación en Neon: duplicados entre corridas no se vuelven a insertar"
   assert.deepEqual(r2.data.conflictos, ["9002"]);
   const detalle = await call("/api/rpa/conciliacion?run_id=" + run2);
   assert.equal(detalle.data.alertas[0].estado, "CONFLICTO_HISTORICO");
+});
+
+test("las 4 tablas de MariaDB se leen desde Neon con sus mismas columnas", async () => {
+  const run = randomUUID();
+  await call("/api/rpa/corridas", { run_id: run, status: "WARNING", user: "ana", device: "PC-1", web_rows: 2, api_rows: 1 });
+  await call("/api/rpa/conciliacion", {
+    run_id: run, user: "ana", device: "PC-1",
+    movimientos: [{ id_transaccion: "7001", fecha_hora: "2026-12-03 10:00", cuenta: "800002", accion: "Deposit", monto: "$5.00" }],
+    conciliacion: [
+      { id_transaccion: "7001", fecha_hora: "2026-12-03 10:00", cuenta: "800002", accion: "Deposit", monto: "$5.00",
+        monto_maestro: "4.00", diferencia: "1.00", estado: "DIFERENCIA", mensaje: "Diferencia en: monto" },
+      { id_transaccion: "7999", estado: "NO_EN_TESTFIRE", monto_maestro: "9.00", mensaje: "ID maestro ausente en TestFire" },
+    ],
+    pasos: [{ paso: "Conciliacion", estado: "WARNING", mensaje: "diferencias 1" }],
+  });
+  const esperado = {
+    rpa_corridas: ["corrida_id", "usuario_windows", "dispositivo", "inicio", "termino", "estado", "filas_extraidas"],
+    conciliacion_transacciones: ["corrida_id", "id_transaccion", "fecha_hora", "cuenta", "accion", "monto", "estado_conciliacion", "ejecutado_por", "maquina", "fecha_ejecucion"],
+    rpa_conciliacion_master: ["id", "corrida_id", "id_transaccion", "fecha_hora", "cuenta", "accion", "monto", "monto_maestro", "diferencia", "estado_conciliacion", "mensaje", "ejecutado_por", "dispositivo", "fecha_ejecucion"],
+    rpa_log_pasos: ["log_id", "corrida_id", "paso", "dispositivo", "usuario_windows", "fecha_hora", "estado", "mensaje"],
+  };
+  for (const [tabla, columnas] of Object.entries(esperado)) {
+    const r = await call(`/api/rpa/tablas?tabla=${tabla}&run_id=${run}`);
+    assert.equal(r.status, 200, tabla);
+    assert.deepEqual(r.data.columnas, columnas);
+    assert.ok(r.data.filas.length >= 1, tabla + " sin filas");
+    assert.deepEqual(Object.keys(r.data.filas[0]).sort(), [...columnas].sort(), tabla);
+  }
+  const ct = (await call(`/api/rpa/tablas?tabla=conciliacion_transacciones&run_id=${run}`)).data.filas;
+  assert.equal(ct.length, 1);                       // NO_EN_TESTFIRE no es un movimiento web
+  assert.equal(ct[0].maquina, "PC-1");
+  const m = (await call(`/api/rpa/tablas?tabla=rpa_conciliacion_master&run_id=${run}`)).data.filas;
+  assert.equal(m.length, 2);
+  assert.equal(m.find((f) => f.id_transaccion === "7001").ejecutado_por, "ana");
+  assert.equal((await call("/api/rpa/tablas?tabla=usuarios")).status, 400);  // solo tablas permitidas
 });
